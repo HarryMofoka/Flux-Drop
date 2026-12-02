@@ -21,6 +21,10 @@ interface DownloadOptions {
     quality: string;
     /** Specific yt-dlp format ID chosen from format chips */
     formatId?: string | null;
+    /** Whether the chosen formatId already includes an audio stream */
+    formatHasAudio?: boolean;
+    /** Whether the chosen formatId includes a video stream */
+    formatHasVideo?: boolean;
 }
 
 interface VideoFormat {

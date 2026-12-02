@@ -20,6 +20,8 @@ const formatList = document.getElementById('format-list');
 
 let selectedFormat: DownloadFormat = 'mp4';
 let selectedFormatId: string | null = null;
+let selectedFormatHasAudio: boolean | undefined = undefined;
+let selectedFormatHasVideo: boolean | undefined = undefined;
 let cachedVideoInfo: VideoInfo | null = null;
 let fetchTimeout: ReturnType<typeof setTimeout> | null = null;
 let latestFetchId = 0;
@@ -46,6 +48,8 @@ function syncQualityDropdownState(isDownloading = false): void {
  */
 function clearSelectedFormatChip(): void {
     selectedFormatId = null;
+    selectedFormatHasAudio = undefined;
+    selectedFormatHasVideo = undefined;
     document.querySelectorAll('.format-chip').forEach((chip) => chip.classList.remove('active'));
 }
 
@@ -177,6 +181,8 @@ function renderFormatChips(formats: VideoFormat[]): void {
             document.querySelectorAll('.format-chip').forEach((c) => c.classList.remove('active'));
             chip.classList.add('active');
             selectedFormatId = f.id;
+            selectedFormatHasAudio = f.hasAudio;
+            selectedFormatHasVideo = f.hasVideo;
         });
 
         formatList.appendChild(chip);
@@ -194,6 +200,17 @@ function updateFormatChips(): void {
     }
 }
 
+/**
+ * Resets all progress UI indicators before starting a new download.
+ */
+function resetProgressUI(): void {
+    if (statusText) statusText.innerText = 'Starting download...';
+    if (progressBar) progressBar.style.width = '0%';
+    if (percentageText) percentageText.innerText = '0%';
+    if (speedText) speedText.innerText = '---';
+    if (etaText) etaText.innerText = 'ETA: --:--';
+}
+
 // Download Action
 downloadBtn.addEventListener('click', () => {
     const url = urlInput.value.trim();
@@ -202,12 +219,15 @@ downloadBtn.addEventListener('click', () => {
         return;
     }
 
+    resetProgressUI();
     setUIState(true);
 
     window.api.download.start(url, {
         format: selectedFormat,
         quality: qualityDropdown.value,
         formatId: selectedFormatId,
+        formatHasAudio: selectedFormatHasAudio,
+        formatHasVideo: selectedFormatHasVideo,
     });
 });
 
@@ -235,6 +255,7 @@ function setUIState(isDownloading: boolean): void {
 
 // Download Progress Updates
 window.api.download.onProgress((data: DownloadProgressData) => {
+    if (data.phase && statusText) statusText.innerText = data.phase;
     if (progressBar) progressBar.style.width = `${data.percentage}%`;
     if (percentageText) percentageText.innerText = `${Math.round(data.percentage)}%`;
     if (speedText) speedText.innerText = data.speed;
