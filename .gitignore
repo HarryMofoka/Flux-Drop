@@ -1,6 +1,12 @@
-node_modules
-dist
+node_modules/
+dist/
+.next/
+build/
+__pycache__/
+.env
+.env.local
+*.tsbuildinfo
+coverage/
 .DS_Store
 *.log
-.env
 package-lock.json
