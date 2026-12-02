@@ -12,6 +12,17 @@ const notification = document.getElementById('notification');
 const dependencyBanner = document.getElementById('dependency-banner');
 const qualityDropdown = document.getElementById('quality-dropdown') as HTMLSelectElement;
 
+// Output Folder & Post-Download Elements
+const outputFolderPathEl = document.getElementById('output-folder-path');
+const selectFolderBtn = document.getElementById('select-folder-btn') as HTMLButtonElement;
+const postDownloadActions = document.getElementById('post-download-actions');
+const showInFolderBtn = document.getElementById('show-in-folder-btn') as HTMLButtonElement;
+const openFileBtn = document.getElementById('open-file-btn') as HTMLButtonElement;
+
+// History Elements
+const historyListEl = document.getElementById('history-list');
+const clearHistoryBtn = document.getElementById('clear-history-btn') as HTMLButtonElement;
+
 // Preview Elements
 const videoPreview = document.getElementById('video-preview');
 const videoThumbnail = document.getElementById('video-thumbnail') as HTMLImageElement;
@@ -26,6 +37,7 @@ let selectedFormatHasVideo: boolean | undefined = undefined;
 let cachedVideoInfo: VideoInfo | null = null;
 let fetchTimeout: ReturnType<typeof setTimeout> | null = null;
 let latestFetchId = 0;
+let lastCompletedFilePath: string | null = null;
 
 // Window Controls
 document.getElementById('min-btn')?.addEventListener('click', () => window.api.windowControl.minimize());
@@ -45,34 +57,64 @@ function syncQualityDropdownState(isDownloading = false): void {
 }
 
 /**
+ * Updates active/aria-pressed states on the MP4/MP3 selector buttons.
+ */
+function applyFormatSelection(format: DownloadFormat): void {
+    selectedFormat = format;
+    formatBtns.forEach((btn) => {
+        const isActive = (btn as HTMLElement).dataset.value === format;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
+    });
+}
+
+/**
  * Clears any selected format chip so quality presets or mode defaults take over.
  */
 function clearSelectedFormatChip(): void {
     selectedFormatId = null;
     selectedFormatHasAudio = undefined;
     selectedFormatHasVideo = undefined;
-    document.querySelectorAll('.format-chip').forEach((chip) => chip.classList.remove('active'));
+    document.querySelectorAll('.format-chip').forEach((chip) => {
+        chip.classList.remove('active');
+        chip.setAttribute('aria-pressed', 'false');
+    });
 }
 
 // Format Selector (MP4 / MP3)
 formatBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
-        formatBtns.forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        const nextFormat = (btn as HTMLElement).dataset.value === 'mp3' ? 'mp3' : 'mp4';
-        selectedFormat = nextFormat;
+        const nextFormat: DownloadFormat = (btn as HTMLElement).dataset.value === 'mp3' ? 'mp3' : 'mp4';
+        applyFormatSelection(nextFormat);
 
-        // Reset selected format ID and refresh chips/controls for the new mode
         clearSelectedFormatChip();
         syncQualityDropdownState(false);
         updateFormatChips();
+
+        void window.api.preferences.update({ defaultFormat: nextFormat });
     });
 });
 
 // Reset specific format chip when the user picks a quality preset from the dropdown
 qualityDropdown.addEventListener('change', () => {
     clearSelectedFormatChip();
+    void window.api.preferences.update({ defaultQuality: qualityDropdown.value });
 });
+
+// Output Folder Selection
+selectFolderBtn?.addEventListener('click', async () => {
+    const result = await window.api.dialog.selectFolder();
+    if (!result.canceled && result.folderPath) {
+        updateOutputFolderDisplay(result.folderPath);
+        showNotification('Download folder updated', 'success');
+    }
+});
+
+function updateOutputFolderDisplay(folderPath: string): void {
+    if (!outputFolderPathEl) return;
+    outputFolderPathEl.innerText = folderPath;
+    outputFolderPathEl.title = folderPath;
+}
 
 /**
  * Validates that a URL is a safe HTTP/HTTPS YouTube video link before IPC calls.
@@ -104,7 +146,6 @@ urlInput.addEventListener('input', () => {
     const url = urlInput.value.trim();
     if (fetchTimeout) clearTimeout(fetchTimeout);
 
-    // Clear cached metadata and selected format whenever the URL changes
     clearSelectedFormatChip();
     cachedVideoInfo = null;
     latestFetchId++;
@@ -129,7 +170,6 @@ async function fetchVideoMetadata(): Promise<void> {
 
         const info = await window.api.video.getInfo(url);
 
-        // Ignore stale response if the user already modified the URL
         if (fetchId !== latestFetchId || urlInput.value.trim() !== url) {
             return;
         }
@@ -158,7 +198,6 @@ function displayVideoInfo(info: VideoInfo): void {
     videoTitle.innerText = info.title;
     videoUploader.innerText = info.uploader;
 
-    // Render cached formats for the currently active mode
     renderFormatChips(info.formats);
 
     videoPreview.classList.remove('hidden');
@@ -179,7 +218,6 @@ function renderFormatChips(formats: VideoFormat[]): void {
     if (!formatList) return;
     formatList.innerHTML = '';
 
-    // Filter cached formats based on active mode (audio-only for MP3, video streams for MP4)
     const filteredFormats = formats
         .filter((f) => {
             const isAudioOnly = f.hasAudio && f.hasVideo === false ? true : f.resolution === 'audio' || f.resolution === 'audio only';
@@ -196,16 +234,22 @@ function renderFormatChips(formats: VideoFormat[]): void {
     }
 
     filteredFormats.forEach((f) => {
-        const chip = document.createElement('div');
+        const chip = document.createElement('button');
+        chip.type = 'button';
         chip.className = 'format-chip';
+        chip.setAttribute('aria-pressed', 'false');
         const size = f.filesize ? `(${(f.filesize / 1024 / 1024).toFixed(1)}MB)` : '';
         const qualityLabel = getQualityLabel(f.resolution);
         chip.innerText = `${qualityLabel} - ${f.ext} ${size}`.trim();
         chip.dataset.id = f.id;
 
         chip.addEventListener('click', () => {
-            document.querySelectorAll('.format-chip').forEach((c) => c.classList.remove('active'));
+            document.querySelectorAll('.format-chip').forEach((c) => {
+                c.classList.remove('active');
+                c.setAttribute('aria-pressed', 'false');
+            });
             chip.classList.add('active');
+            chip.setAttribute('aria-pressed', 'true');
             selectedFormatId = f.id;
             selectedFormatHasAudio = f.hasAudio;
             selectedFormatHasVideo = f.hasVideo;
@@ -230,6 +274,9 @@ function updateFormatChips(): void {
  * Resets all progress UI indicators before starting a new download.
  */
 function resetProgressUI(): void {
+    lastCompletedFilePath = null;
+    postDownloadActions?.classList.add('hidden');
+    cancelBtn?.classList.remove('hidden');
     if (statusText) statusText.innerText = 'Starting download...';
     if (progressBar) progressBar.style.width = '0%';
     if (percentageText) percentageText.innerText = '0%';
@@ -254,6 +301,8 @@ downloadBtn.addEventListener('click', () => {
         formatId: selectedFormatId,
         formatHasAudio: selectedFormatHasAudio,
         formatHasVideo: selectedFormatHasVideo,
+        title: cachedVideoInfo?.title,
+        uploader: cachedVideoInfo?.uploader,
     });
 });
 
@@ -262,17 +311,36 @@ cancelBtn?.addEventListener('click', () => {
     window.api.download.cancel();
 });
 
+// Post-download file actions
+showInFolderBtn?.addEventListener('click', async () => {
+    if (!lastCompletedFilePath) return;
+    const result = await window.api.shell.showInFolder(lastCompletedFilePath);
+    if (!result.success) {
+        showNotification(result.error || 'Could not reveal file', 'error');
+    }
+});
+
+openFileBtn?.addEventListener('click', async () => {
+    if (!lastCompletedFilePath) return;
+    const result = await window.api.shell.openFile(lastCompletedFilePath);
+    if (!result.success) {
+        showNotification(result.error || 'Could not open file', 'error');
+    }
+});
+
 function setUIState(isDownloading: boolean): void {
     if (isDownloading) {
         progressArea?.classList.remove('hidden');
         downloadBtn.disabled = true;
         urlInput.disabled = true;
+        selectFolderBtn.disabled = true;
         syncQualityDropdownState(true);
         formatBtns.forEach((btn) => ((btn as HTMLButtonElement).disabled = true));
         downloadBtn.style.opacity = '0.5';
     } else {
         downloadBtn.disabled = false;
         urlInput.disabled = false;
+        selectFolderBtn.disabled = false;
         syncQualityDropdownState(false);
         formatBtns.forEach((btn) => ((btn as HTMLButtonElement).disabled = false));
         downloadBtn.style.opacity = '1';
@@ -293,19 +361,139 @@ window.api.download.onStatus((data: DownloadStatusData) => {
 
     if (data.status === 'Completed' || data.status === 'Failed' || data.status === 'Cancelled') {
         setUIState(false);
+        cancelBtn?.classList.add('hidden');
         showNotification(
             data.message || `Download ${data.status.toLowerCase()}`,
             data.status === 'Completed' ? 'success' : 'error'
         );
 
         if (data.status === 'Completed') {
-            setTimeout(() => {
-                if (!urlInput.disabled) {
-                    progressArea?.classList.add('hidden');
-                }
-            }, 5000);
+            if (progressBar) progressBar.style.width = '100%';
+            if (percentageText) percentageText.innerText = '100%';
+            lastCompletedFilePath = data.filePath ?? null;
+            if (lastCompletedFilePath) {
+                postDownloadActions?.classList.remove('hidden');
+            }
         }
+
+        void loadHistory();
     }
+});
+
+// Download History Rendering & Management
+function formatHistoryTimestamp(ts: number): string {
+    try {
+        return new Date(ts).toLocaleString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+    } catch {
+        return '';
+    }
+}
+
+function renderHistory(items: DownloadHistoryItem[]): void {
+    if (!historyListEl) return;
+    historyListEl.innerHTML = '';
+
+    if (items.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'history-empty';
+        empty.innerText = 'No downloads yet.';
+        historyListEl.appendChild(empty);
+        return;
+    }
+
+    items.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'history-item';
+
+        const meta = document.createElement('div');
+        meta.className = 'history-item-meta';
+
+        const titleEl = document.createElement('div');
+        titleEl.className = 'history-item-title';
+        titleEl.innerText = item.title;
+        titleEl.title = item.title;
+
+        const subEl = document.createElement('div');
+        subEl.className = 'history-item-sub';
+
+        const badge = document.createElement('span');
+        const statusSlug = item.status.toLowerCase();
+        badge.className = `history-badge ${statusSlug}`;
+        badge.innerText = `${item.format.toUpperCase()} • ${item.status}`;
+
+        const timeEl = document.createElement('span');
+        timeEl.innerText = formatHistoryTimestamp(item.timestamp);
+
+        subEl.appendChild(badge);
+        subEl.appendChild(timeEl);
+        meta.appendChild(titleEl);
+        meta.appendChild(subEl);
+
+        const actions = document.createElement('div');
+        actions.className = 'history-item-actions';
+
+        if (item.status === 'Completed' && item.filePath) {
+            const folderBtn = document.createElement('button');
+            folderBtn.type = 'button';
+            folderBtn.className = 'history-action-btn';
+            folderBtn.innerText = 'Folder';
+            folderBtn.ariaLabel = `Show ${item.title} in folder`;
+            folderBtn.addEventListener('click', async () => {
+                const res = await window.api.shell.showInFolder(item.filePath);
+                if (!res.success) {
+                    showNotification(res.error || 'Could not locate file', 'error');
+                }
+            });
+            actions.appendChild(folderBtn);
+
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'history-action-btn';
+            openBtn.innerText = 'Open';
+            openBtn.ariaLabel = `Open ${item.title}`;
+            openBtn.addEventListener('click', async () => {
+                const res = await window.api.shell.openFile(item.filePath);
+                if (!res.success) {
+                    showNotification(res.error || 'Could not open file', 'error');
+                }
+            });
+            actions.appendChild(openBtn);
+        }
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'history-action-btn';
+        removeBtn.innerText = 'Remove';
+        removeBtn.ariaLabel = `Remove ${item.title} from history`;
+        removeBtn.addEventListener('click', async () => {
+            const updated = await window.api.history.remove(item.id);
+            renderHistory(updated);
+        });
+        actions.appendChild(removeBtn);
+
+        row.appendChild(meta);
+        row.appendChild(actions);
+        historyListEl.appendChild(row);
+    });
+}
+
+async function loadHistory(): Promise<void> {
+    try {
+        const items = await window.api.history.get();
+        renderHistory(items);
+    } catch {
+        // Ignore initial history load errors
+    }
+}
+
+clearHistoryBtn?.addEventListener('click', async () => {
+    const updated = await window.api.history.clear();
+    renderHistory(updated);
 });
 
 function showNotification(message: string, type: 'success' | 'error'): void {
@@ -318,9 +506,6 @@ function showNotification(message: string, type: 'success' | 'error'): void {
         notification.classList.add('hidden');
     }, 4000);
 }
-
-// Initialize control states & verify yt-dlp / ffmpeg availability on startup
-syncQualityDropdownState(false);
 
 async function verifyRuntimeDependencies(): Promise<void> {
     if (!dependencyBanner) return;
@@ -344,4 +529,18 @@ async function verifyRuntimeDependencies(): Promise<void> {
     }
 }
 
-void verifyRuntimeDependencies();
+async function initializeApp(): Promise<void> {
+    try {
+        const prefs = await window.api.preferences.get();
+        updateOutputFolderDisplay(prefs.outputFolder);
+        applyFormatSelection(prefs.defaultFormat);
+        qualityDropdown.value = prefs.defaultQuality;
+    } catch {
+        // Fall back to UI defaults
+    }
+
+    syncQualityDropdownState(false);
+    await Promise.all([verifyRuntimeDependencies(), loadHistory()]);
+}
+
+void initializeApp();

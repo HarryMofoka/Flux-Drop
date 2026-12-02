@@ -36,7 +36,8 @@ We are constantly evolving to provide the best download experience. Here is what
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) (Latest LTS)
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) installed on your system.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) installed and available on your system `PATH`
+- [ffmpeg](https://ffmpeg.org/download.html) installed and available on your system `PATH` (required for merging high-resolution MP4 video+audio streams and extracting Audio MP3 files)
 
 ### Installation
 

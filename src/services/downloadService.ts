@@ -65,6 +65,7 @@ export class DownloadService {
     private isDownloading: boolean = false;
     private currentProcess: ChildProcess | null = null;
     private activeDestinations: string[] = [];
+    private activeHistoryCallback: ((status: 'Completed' | 'Failed' | 'Cancelled', filePath?: string) => void) | null = null;
 
     /**
      * Checks availability of required external binaries (`yt-dlp` and `ffmpeg`).
@@ -176,7 +177,13 @@ export class DownloadService {
         });
     }
 
-    async startDownload(win: BrowserWindow, url: string, options: DownloadOptions): Promise<void> {
+    async startDownload(
+        win: BrowserWindow,
+        url: string,
+        options: DownloadOptions,
+        outputFolder?: string,
+        onFinished?: (status: 'Completed' | 'Failed' | 'Cancelled', filePath?: string) => void
+    ): Promise<void> {
         if (this.isDownloading) {
             this.sendError(win, {
                 type: 'SYSTEM_ERROR',
@@ -216,7 +223,13 @@ export class DownloadService {
         }
 
         this.isDownloading = true;
-        const downloadPath = app.getPath('downloads');
+        this.activeHistoryCallback = onFinished ?? null;
+        const downloadPath = outputFolder && outputFolder.trim() ? outputFolder.trim() : app.getPath('downloads');
+        try {
+            fs.mkdirSync(downloadPath, { recursive: true });
+        } catch {
+            // Fall back to default handling if directory creation fails
+        }
         const args = buildDownloadArgs(safeUrl, options, downloadPath);
 
         const phaseState: PhaseTrackerState = {
@@ -243,6 +256,11 @@ export class DownloadService {
         const processLine = (rawLine: string) => {
             const line = rawLine.trim();
             if (!line) return;
+
+            if (line.startsWith('FLUXDROP_FILE:')) {
+                updatePhaseFromLine(line, options.format, phaseState);
+                return;
+            }
 
             const parsed = parseProgressLine(line);
             const { phaseChanged, phase } = updatePhaseFromLine(line, options.format, phaseState, parsed);
@@ -285,30 +303,39 @@ export class DownloadService {
             }
 
             const wereDownloading = this.isDownloading;
+            const historyCb = this.activeHistoryCallback;
             this.isDownloading = false;
             this.currentProcess = null;
             this.activeDestinations = [];
+            this.activeHistoryCallback = null;
 
             if (!wereDownloading) {
                 return;
             }
 
             if (code === 0) {
+                const resolvedFilePath = phaseState.finalFilePath || downloadPath;
+                historyCb?.('Completed', resolvedFilePath);
                 win.webContents.send('download:status', {
                     status: 'Completed',
                     message: 'Download finished successfully.',
+                    filePath: resolvedFilePath,
                 });
             } else {
+                historyCb?.('Failed', phaseState.finalFilePath);
                 const structuredError = mapYtDlpError(stderrBuffer, code);
                 this.sendError(win, structuredError);
             }
         });
 
         child.on('error', (err: NodeJS.ErrnoException) => {
+            const historyCb = this.activeHistoryCallback;
             this.isDownloading = false;
             this.currentProcess = null;
             this.activeDestinations = [];
+            this.activeHistoryCallback = null;
 
+            historyCb?.('Failed');
             if (err.code === 'ENOENT') {
                 this.sendError(win, {
                     type: 'SYSTEM_ERROR',
@@ -327,13 +354,16 @@ export class DownloadService {
         if (this.currentProcess && this.isDownloading) {
             const processToKill = this.currentProcess;
             const destinationsToClean = [...this.activeDestinations];
+            const historyCb = this.activeHistoryCallback;
 
             this.isDownloading = false;
             this.currentProcess = null;
             this.activeDestinations = [];
+            this.activeHistoryCallback = null;
 
             terminateProcessTree(processToKill);
             this.cleanupPartialFiles(destinationsToClean);
+            historyCb?.('Cancelled');
 
             win.webContents.send('download:status', {
                 status: 'Cancelled',

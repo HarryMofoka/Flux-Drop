@@ -18,18 +18,18 @@
             <span class="app-title">FluxDrop</span>
         </div>
         <div class="window-controls">
-            <button id="min-btn" class="control-btn">
-                <svg width="12" height="12" viewBox="0 0 12 12">
+            <button id="min-btn" type="button" class="control-btn" aria-label="Minimize window" title="Minimize">
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                     <rect fill="currentColor" width="10" height="1" x="1" y="6" />
                 </svg>
             </button>
-            <button id="max-btn" class="control-btn">
-                <svg width="12" height="12" viewBox="0 0 12 12">
+            <button id="max-btn" type="button" class="control-btn" aria-label="Maximize window" title="Maximize">
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                     <path fill="currentColor" d="M2.5,2.5v7h7v-7H2.5z M8.5,8.5h-5v-5h5V8.5z" />
                 </svg>
             </button>
-            <button id="close-btn" class="control-btn close">
-                <svg width="12" height="12" viewBox="0 0 12 12">
+            <button id="close-btn" type="button" class="control-btn close" aria-label="Close window" title="Close">
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                     <path fill="currentColor"
                         d="M10.7,1.3l-0.7-0.7L5,4.6L0.3,0.3l-0.7,0.7L4.3,5l-4.7,4.7l0.7,0.7L5,5.4l4.7,4.7l0.7-0.7L5.7,5L10.7,1.3z" />
                 </svg>
@@ -40,7 +40,7 @@
     <main class="container">
         <header class="hero">
             <div class="logo-container">
-                <div class="logo">
+                <div class="logo" aria-hidden="true">
                     <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-zap">
                         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
@@ -51,14 +51,18 @@
             </div>
         </header>
 
-        <section class="main-action">
+        <section class="main-action" aria-label="Download controls">
             <div id="dependency-banner" class="dependency-banner hidden" role="alert"></div>
+
             <div class="input-group">
-                <input type="text" id="url-input" placeholder="Paste YouTube URL here..." spellcheck="false">
-                <button id="download-btn" class="primary-btn">
+                <label for="url-input" class="sr-only">YouTube Video URL</label>
+                <input type="url" id="url-input" placeholder="Paste YouTube URL here..." spellcheck="false"
+                    aria-label="YouTube Video URL">
+                <button id="download-btn" type="button" class="primary-btn">
                     <span>Download</span>
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-down-to-line">
+                        stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-down-to-line"
+                        aria-hidden="true">
                         <path d="M12 17V3" />
                         <path d="m6 11 6 6 6-6" />
                         <path d="M19 21H5" />
@@ -68,14 +72,16 @@
 
             <div class="options-grid">
                 <div class="option-item">
-                    <label>Format</label>
-                    <div class="compact-selector" id="format-selector">
-                        <button data-value="mp4" class="selector-btn active">Video MP4</button>
-                        <button data-value="mp3" class="selector-btn">Audio MP3</button>
+                    <label id="format-label">Format</label>
+                    <div class="compact-selector" id="format-selector" role="group" aria-labelledby="format-label">
+                        <button type="button" data-value="mp4" class="selector-btn active" aria-pressed="true">Video
+                            MP4</button>
+                        <button type="button" data-value="mp3" class="selector-btn" aria-pressed="false">Audio
+                            MP3</button>
                     </div>
                 </div>
                 <div class="option-item">
-                    <label>Quality Preset</label>
+                    <label for="quality-dropdown">Quality Preset</label>
                     <select id="quality-dropdown">
                         <option value="auto">Auto Quality</option>
                         <option value="2160">4K Ultra HD</option>
@@ -87,23 +93,33 @@
                 </div>
             </div>
 
+            <!-- Output Folder Selector -->
+            <div class="option-item">
+                <label for="select-folder-btn">Save Location</label>
+                <div class="folder-picker">
+                    <span id="output-folder-path" class="folder-path" title="">Downloads</span>
+                    <button id="select-folder-btn" type="button" class="folder-btn">Choose Folder</button>
+                </div>
+            </div>
+
             <!-- Video Preview Section -->
             <div id="video-preview" class="preview-card hidden">
-                <img id="video-thumbnail" src="" alt="Thumbnail">
+                <img id="video-thumbnail" src="" alt="Video thumbnail">
                 <div class="preview-info">
                     <h3 id="video-title">Video Title</h3>
                     <p id="video-uploader">Uploader</p>
                     <div id="format-list-container">
-                        <label>Available Formats</label>
-                        <div id="format-list" class="format-chips">
-                            <!-- Formats will be injected here -->
+                        <label id="available-formats-label">Available Formats</label>
+                        <div id="format-list" class="format-chips" role="group"
+                            aria-labelledby="available-formats-label">
+                            <!-- Format chip buttons will be injected here -->
                         </div>
                     </div>
                 </div>
             </div>
         </section>
 
-        <section class="progress-section hidden" id="progress-area">
+        <section class="progress-section hidden" id="progress-area" aria-live="polite">
             <div class="progress-info">
                 <span id="status-text">Downloading...</span>
                 <span id="percentage-text">0%</span>
@@ -115,10 +131,25 @@
                 <span id="speed-text">0 MB/s</span>
                 <span id="eta-text">ETA: 00:00</span>
             </div>
-            <button id="cancel-btn" class="secondary-btn">Cancel Download</button>
+            <button id="cancel-btn" type="button" class="secondary-btn">Cancel Download</button>
+            <div id="post-download-actions" class="post-actions hidden">
+                <button id="show-in-folder-btn" type="button" class="secondary-btn">Show in Folder</button>
+                <button id="open-file-btn" type="button" class="secondary-btn">Open File</button>
+            </div>
         </section>
 
-        <div id="notification" class="notification hidden"></div>
+        <!-- Persistent Download History -->
+        <section class="history-section" aria-labelledby="history-heading">
+            <div class="history-header">
+                <h2 id="history-heading">Download History</h2>
+                <button id="clear-history-btn" type="button" class="text-btn">Clear All</button>
+            </div>
+            <div id="history-list" class="history-list">
+                <p class="history-empty">No downloads yet.</p>
+            </div>
+        </section>
+
+        <div id="notification" class="notification hidden" role="status" aria-live="polite"></div>
     </main>
 </body>
 

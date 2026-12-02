@@ -17,6 +17,7 @@ export interface PhaseTrackerState {
     currentPhase: string;
     lastPercentage: number;
     destinations: string[];
+    finalFilePath?: string;
 }
 
 export interface UrlValidationResult {
@@ -94,6 +95,9 @@ export function buildDownloadArgs(url: string, options: DownloadOptions, downloa
         '--newline',
         '--progress',
         '--no-playlist',
+        '--no-overwrites',
+        '--no-simulate',
+        '--print', 'after_move:FLUXDROP_FILE:%(filepath)s',
         '--progress-template', '%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
         '--output', path.join(downloadPath, '%(title)s.%(ext)s'),
     ];
@@ -152,13 +156,30 @@ export function updatePhaseFromLine(
     format: DownloadFormat,
     state: PhaseTrackerState,
     parsedProgress?: ParsedProgress | null
-): { phaseChanged: boolean; phase: string } {
+): { phaseChanged: boolean; phase: string; isPrintMarker?: boolean } {
     const previousPhase = state.currentPhase;
 
+    if (line.startsWith('FLUXDROP_FILE:')) {
+        const printedPath = line.slice('FLUXDROP_FILE:'.length).trim();
+        if (printedPath) {
+            state.finalFilePath = printedPath;
+        }
+        return {
+            phaseChanged: false,
+            phase: state.currentPhase,
+            isPrintMarker: true,
+        };
+    }
+
     const destMatch = line.match(/^\[download\]\s+Destination:\s+(.+)$/);
+    const alreadyDownloadedMatch = line.match(/^\[download\]\s+(.+?)\s+has already been downloaded$/);
+    const mergerMatch = line.match(/^\[Merger\]\s+Merging formats into\s+"(.+)"$/i);
+    const extractAudioMatch = line.match(/^\[ExtractAudio\]\s+Destination:\s+(.+)$/i);
+
     if (destMatch) {
         const destPath = destMatch[1].trim();
         state.destinations.push(destPath);
+        state.finalFilePath = destPath;
         state.downloadCount += 1;
 
         if (format === 'mp3') {
@@ -169,9 +190,17 @@ export function updatePhaseFromLine(
             state.currentPhase = 'Downloading audio...';
         }
         state.lastPercentage = 0;
-    } else if (/^\[Merger\]/i.test(line) || /^\[ffmpeg\]\s+Merging/i.test(line)) {
+    } else if (alreadyDownloadedMatch) {
+        state.finalFilePath = alreadyDownloadedMatch[1].trim();
+    } else if (mergerMatch || /^\[Merger\]/i.test(line) || /^\[ffmpeg\]\s+Merging/i.test(line)) {
+        if (mergerMatch) {
+            state.finalFilePath = mergerMatch[1].trim();
+        }
         state.currentPhase = 'Merging video & audio...';
-    } else if (/^\[ExtractAudio\]/i.test(line) || /^\[ffmpeg\]\s+Destination:/i.test(line)) {
+    } else if (extractAudioMatch || /^\[ExtractAudio\]/i.test(line) || /^\[ffmpeg\]\s+Destination:/i.test(line)) {
+        if (extractAudioMatch) {
+            state.finalFilePath = extractAudioMatch[1].trim();
+        }
         state.currentPhase = 'Converting to MP3...';
     } else if (/^\[(Fixup|Metadata|EmbedThumbnail)/i.test(line)) {
         state.currentPhase = 'Finalizing file...';

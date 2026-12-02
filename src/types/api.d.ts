@@ -25,6 +25,9 @@ interface DownloadOptions {
     formatHasAudio?: boolean;
     /** Whether the chosen formatId includes a video stream */
     formatHasVideo?: boolean;
+    /** Optional metadata for download history entries */
+    title?: string;
+    uploader?: string;
 }
 
 interface VideoFormat {
@@ -56,6 +59,7 @@ interface DownloadStatusData {
     status: 'Downloading' | 'Completed' | 'Failed' | 'Cancelled' | string;
     message?: string;
     type?: StructuredErrorType;
+    filePath?: string;
 }
 
 interface DependencyStatus {
@@ -63,6 +67,34 @@ interface DependencyStatus {
     ffmpeg: boolean;
     ytDlpVersion?: string;
     ffmpegVersion?: string;
+}
+
+interface UserPreferences {
+    outputFolder: string;
+    defaultFormat: DownloadFormat;
+    defaultQuality: string;
+}
+
+interface DownloadHistoryItem {
+    id: string;
+    url: string;
+    title: string;
+    uploader: string;
+    format: DownloadFormat;
+    quality: string;
+    filePath: string;
+    timestamp: number;
+    status: 'Completed' | 'Failed' | 'Cancelled';
+}
+
+interface FolderSelectionResult {
+    canceled: boolean;
+    folderPath?: string;
+}
+
+interface ShellActionResult {
+    success: boolean;
+    error?: string;
 }
 
 interface FluxDropApi {
@@ -73,6 +105,22 @@ interface FluxDropApi {
     };
     system: {
         checkDependencies: () => Promise<DependencyStatus>;
+    };
+    preferences: {
+        get: () => Promise<UserPreferences>;
+        update: (partial: Partial<UserPreferences>) => Promise<UserPreferences>;
+    };
+    dialog: {
+        selectFolder: () => Promise<FolderSelectionResult>;
+    };
+    shell: {
+        showInFolder: (filePath: string) => Promise<ShellActionResult>;
+        openFile: (filePath: string) => Promise<ShellActionResult>;
+    };
+    history: {
+        get: () => Promise<DownloadHistoryItem[]>;
+        remove: (id: string) => Promise<DownloadHistoryItem[]>;
+        clear: () => Promise<DownloadHistoryItem[]>;
     };
     video: {
         getInfo: (url: string) => Promise<VideoInfo>;
