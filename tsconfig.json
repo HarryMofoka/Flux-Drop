@@ -16,10 +16,15 @@
     "isolatedModules": true
   },
   "include": [
-    "src/**/*"
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/services/**/*",
+    "src/types/**/*"
   ],
   "exclude": [
     "node_modules",
-    "dist"
+    "dist",
+    "dist-test",
+    "src/renderer"
   ]
 }

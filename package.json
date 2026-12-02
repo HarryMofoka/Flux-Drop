@@ -1,34 +1,78 @@
 {
   "name": "fluxdrop",
   "version": "1.0.0",
-  "description": "",
+  "description": "Fast, clean desktop YouTube video and audio downloader built with Electron and yt-dlp.",
   "main": "dist/main/main.js",
   "scripts": {
-    "start": "tsc && copy src\\renderer\\index.html dist\\renderer\\ && copy src\\renderer\\styles.css dist\\renderer\\ && electron .",
-    "build": "tsc && copy src\\renderer\\index.html dist\\renderer\\ && copy src\\renderer\\styles.css dist\\renderer\\ && electron-builder"
+    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs",
+    "start": "npm run compile && electron .",
+    "build": "npm run compile && electron-builder",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "lint": "eslint \"src/**/*.ts\" \"tests/**/*.ts\"",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
   },
   "build": {
     "appId": "com.fluxdrop.app",
+    "productName": "FluxDrop",
+    "directories": {
+      "buildResources": "assets",
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json",
+      "!dist-test/**"
+    ],
     "win": {
-      "target": "portable"
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "assets/icon.png"
     }
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/HarryMofoka/Flux-Drop.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "electron",
+    "youtube",
+    "yt-dlp",
+    "downloader",
+    "mp3",
+    "mp4"
+  ],
+  "author": "Harry Mofoka",
+  "license": "MIT",
   "type": "commonjs",
   "bugs": {
     "url": "https://github.com/HarryMofoka/Flux-Drop/issues"
   },
   "homepage": "https://github.com/HarryMofoka/Flux-Drop#readme",
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
     "electron": "^40.4.1",
     "electron-builder": "^26.7.0",
+    "eslint": "^9.0.0",
     "ts-node": "^10.9.2",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.0.0"
   }
 }
