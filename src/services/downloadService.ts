@@ -2,28 +2,8 @@ import { BrowserWindow, app } from 'electron';
 import { spawn, ChildProcess } from 'child_process';
 import * as path from 'path';
 
-export interface DownloadOptions {
-    format: 'mp4' | 'mp3';
-    quality: string;
-    formatId?: string; // Specific yt-dlp format ID
-}
-
-export interface VideoInfo {
-    title: string;
-    thumbnail: string;
-    duration: number;
-    uploader: string;
-    formats: Array<{
-        id: string;
-        ext: string;
-        resolution: string;
-        filesize?: number;
-        note: string;
-    }>;
-}
-
 export interface StructuredError {
-    type: 'NETWORK_ERROR' | 'INVALID_URL' | 'UNAVAILABLE_VIDEO' | 'SYSTEM_ERROR' | 'USER_CANCELLED' | 'UNKNOWN';
+    type: StructuredErrorType;
     message: string;
 }
 
@@ -31,42 +11,84 @@ export class DownloadService {
     private isDownloading: boolean = false;
     private currentProcess: ChildProcess | null = null;
 
+    /**
+     * Fetches video metadata and available formats via `yt-dlp -j --skip-download`.
+     * Handles missing `yt-dlp` binaries (`ENOENT`) and malformed/empty format lists safely.
+     */
     async getVideoInfo(url: string): Promise<VideoInfo> {
         return new Promise((resolve, reject) => {
             const args = ['-j', '--skip-download', url];
             const child = spawn('yt-dlp', args);
             let stdout = '';
             let stderr = '';
+            let settled = false;
 
-            child.stdout.on('data', (data) => stdout += data.toString());
-            child.stderr.on('data', (data) => stderr += data.toString());
+            const settleReject = (err: Error) => {
+                if (!settled) {
+                    settled = true;
+                    reject(err);
+                }
+            };
+
+            const settleResolve = (info: VideoInfo) => {
+                if (!settled) {
+                    settled = true;
+                    resolve(info);
+                }
+            };
+
+            child.stdout?.on('data', (data) => {
+                stdout += data.toString();
+            });
+            child.stderr?.on('data', (data) => {
+                stderr += data.toString();
+            });
+
+            child.on('error', (err: NodeJS.ErrnoException) => {
+                if (err.code === 'ENOENT') {
+                    settleReject(new Error('yt-dlp not found. Please install yt-dlp and ensure it is on your PATH.'));
+                } else {
+                    settleReject(new Error(err.message || 'Failed to launch yt-dlp.'));
+                }
+            });
 
             child.on('close', (code) => {
+                if (settled) return;
                 if (code !== 0) {
-                    reject(new Error(stderr || `yt-dlp exited with code ${code}`));
+                    settleReject(new Error(stderr.trim() || `yt-dlp exited with code ${code}`));
                     return;
                 }
                 try {
                     const data = JSON.parse(stdout);
+                    const rawFormats = Array.isArray(data?.formats) ? data.formats : [];
                     const info: VideoInfo = {
-                        title: data.title,
-                        thumbnail: data.thumbnail,
-                        duration: data.duration,
-                        uploader: data.uploader,
-                        formats: data.formats
-                            .filter((f: any) => f.vcodec !== 'none' || f.acodec !== 'none')
-                            .map((f: any) => ({
-                                id: f.format_id,
-                                ext: f.ext,
-                                resolution: f.resolution || (f.height ? `${f.height}p` : 'audio'),
-                                filesize: f.filesize || f.filesize_approx,
-                                note: f.format_note || ''
-                            }))
-                            .reverse() // Often higher quality at the end
+                        title: typeof data?.title === 'string' && data.title ? data.title : 'Untitled Video',
+                        thumbnail: typeof data?.thumbnail === 'string' ? data.thumbnail : '',
+                        duration: typeof data?.duration === 'number' ? data.duration : 0,
+                        uploader: typeof data?.uploader === 'string' && data.uploader ? data.uploader : 'Unknown Uploader',
+                        formats: rawFormats
+                            .filter((f: any) => f && (f.vcodec !== 'none' || f.acodec !== 'none'))
+                            .map((f: any) => {
+                                const hasVideo = Boolean(f.vcodec && f.vcodec !== 'none');
+                                const hasAudio = Boolean(f.acodec && f.acodec !== 'none');
+                                return {
+                                    id: String(f.format_id ?? ''),
+                                    ext: String(f.ext ?? 'mp4'),
+                                    resolution: f.resolution || (f.height ? `${f.height}p` : 'audio'),
+                                    filesize: typeof f.filesize === 'number'
+                                        ? f.filesize
+                                        : (typeof f.filesize_approx === 'number' ? f.filesize_approx : undefined),
+                                    note: String(f.format_note ?? ''),
+                                    hasVideo,
+                                    hasAudio,
+                                };
+                            })
+                            .filter((f: VideoFormat) => Boolean(f.id))
+                            .reverse(), // Often higher quality at the end
                     };
-                    resolve(info);
-                } catch (e) {
-                    reject(new Error('Failed to parse video information.'));
+                    settleResolve(info);
+                } catch {
+                    settleReject(new Error('Failed to parse video information.'));
                 }
             });
         });

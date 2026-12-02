@@ -289,6 +289,16 @@ select:focus {
     border-color: var(--primary);
 }
 
+select:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.format-empty-hint {
+    font-size: 12px;
+    color: var(--text-dim);
+}
+
 /* Preview Card */
 .preview-card {
     background: var(--bg-dark);

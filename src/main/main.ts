@@ -1,6 +1,6 @@
-import { app, BrowserWindow, ipcMain, IpcMainEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
-import { downloadService, DownloadOptions } from '../services/downloadService';
+import { downloadService } from '../services/downloadService';
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -58,6 +58,11 @@ ipcMain.on('window:maximize', (event: IpcMainEvent) => {
 
 ipcMain.on('window:close', (event: IpcMainEvent) => {
   BrowserWindow.fromWebContents(event.sender)?.close();
+});
+
+// IPC handler for fetching video metadata & available formats
+ipcMain.handle('video:getInfo', async (_event: IpcMainInvokeEvent, url: string) => {
+  return downloadService.getVideoInfo(url);
 });
 
 ipcMain.on('download:start', (event: IpcMainEvent, { url, options }: { url: string; options: DownloadOptions }) => {

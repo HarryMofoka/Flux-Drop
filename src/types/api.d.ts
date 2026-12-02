@@ -1,0 +1,76 @@
+/**
+ * Shared TypeScript contracts for Electron IPC communication between
+ * the main process, preload bridge, and sandboxed renderer process.
+ *
+ * Kept as an ambient declaration file (no top-level imports/exports) so that
+ * renderer compilation never emits CommonJS `exports` or `require` calls.
+ */
+
+type DownloadFormat = 'mp4' | 'mp3';
+
+type StructuredErrorType =
+    | 'NETWORK_ERROR'
+    | 'INVALID_URL'
+    | 'UNAVAILABLE_VIDEO'
+    | 'SYSTEM_ERROR'
+    | 'USER_CANCELLED'
+    | 'UNKNOWN';
+
+interface DownloadOptions {
+    format: DownloadFormat;
+    quality: string;
+    /** Specific yt-dlp format ID chosen from format chips */
+    formatId?: string | null;
+}
+
+interface VideoFormat {
+    id: string;
+    ext: string;
+    resolution: string;
+    filesize?: number;
+    note: string;
+    hasVideo?: boolean;
+    hasAudio?: boolean;
+}
+
+interface VideoInfo {
+    title: string;
+    thumbnail: string;
+    duration: number;
+    uploader: string;
+    formats: VideoFormat[];
+}
+
+interface DownloadProgressData {
+    percentage: number;
+    speed: string;
+    eta: string;
+    phase?: string;
+}
+
+interface DownloadStatusData {
+    status: 'Downloading' | 'Completed' | 'Failed' | 'Cancelled' | string;
+    message?: string;
+    type?: StructuredErrorType;
+}
+
+interface FluxDropApi {
+    windowControl: {
+        minimize: () => void;
+        maximize: () => void;
+        close: () => void;
+    };
+    video: {
+        getInfo: (url: string) => Promise<VideoInfo>;
+    };
+    download: {
+        start: (url: string, options: DownloadOptions) => void;
+        cancel: () => void;
+        onProgress: (callback: (data: DownloadProgressData) => void) => void;
+        onStatus: (callback: (data: DownloadStatusData) => void) => void;
+    };
+}
+
+interface Window {
+    api: FluxDropApi;
+}
