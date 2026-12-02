@@ -10,6 +10,9 @@ const api: FluxDropApi = {
         maximize: () => ipcRenderer.send('window:maximize'),
         close: () => ipcRenderer.send('window:close'),
     },
+    system: {
+        checkDependencies: () => ipcRenderer.invoke('system:checkDependencies'),
+    },
     video: {
         getInfo: (url: string) => ipcRenderer.invoke('video:getInfo', url),
     },

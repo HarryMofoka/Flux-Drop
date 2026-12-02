@@ -1,8 +1,12 @@
 import { app, BrowserWindow, ipcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { downloadService } from '../services/downloadService';
 
 function createWindow() {
+  const rendererHtmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
+  const allowedUrl = pathToFileURL(rendererHtmlPath).toString();
+
   const win = new BrowserWindow({
     width: 900,
     height: 700,
@@ -16,10 +20,19 @@ function createWindow() {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Security hardening: deny popups and block unexpected navigation away from app bundle
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, navigationUrl) => {
+    if (navigationUrl !== allowedUrl) {
+      event.preventDefault();
+    }
+  });
+
+  win.loadFile(rendererHtmlPath);
 
   win.once('ready-to-show', () => {
     win.show();
@@ -58,6 +71,11 @@ ipcMain.on('window:maximize', (event: IpcMainEvent) => {
 
 ipcMain.on('window:close', (event: IpcMainEvent) => {
   BrowserWindow.fromWebContents(event.sender)?.close();
+});
+
+// IPC handler for checking yt-dlp / ffmpeg binary availability
+ipcMain.handle('system:checkDependencies', async () => {
+  return downloadService.checkDependencies();
 });
 
 // IPC handler for fetching video metadata & available formats

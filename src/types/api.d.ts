@@ -58,11 +58,21 @@ interface DownloadStatusData {
     type?: StructuredErrorType;
 }
 
+interface DependencyStatus {
+    ytDlp: boolean;
+    ffmpeg: boolean;
+    ytDlpVersion?: string;
+    ffmpegVersion?: string;
+}
+
 interface FluxDropApi {
     windowControl: {
         minimize: () => void;
         maximize: () => void;
         close: () => void;
+    };
+    system: {
+        checkDependencies: () => Promise<DependencyStatus>;
     };
     video: {
         getInfo: (url: string) => Promise<VideoInfo>;

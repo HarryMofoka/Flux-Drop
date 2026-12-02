@@ -9,6 +9,7 @@ const speedText = document.getElementById('speed-text');
 const etaText = document.getElementById('eta-text');
 const statusText = document.getElementById('status-text');
 const notification = document.getElementById('notification');
+const dependencyBanner = document.getElementById('dependency-banner');
 const qualityDropdown = document.getElementById('quality-dropdown') as HTMLSelectElement;
 
 // Preview Elements
@@ -73,6 +74,31 @@ qualityDropdown.addEventListener('change', () => {
     clearSelectedFormatChip();
 });
 
+/**
+ * Validates that a URL is a safe HTTP/HTTPS YouTube video link before IPC calls.
+ */
+function isValidYouTubeUrl(rawUrl: string): boolean {
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.startsWith('-')) return false;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname.toLowerCase();
+        const isYouTube =
+            host === 'youtube.com' ||
+            host.endsWith('.youtube.com') ||
+            host === 'youtu.be' ||
+            host.endsWith('.youtu.be') ||
+            host === 'youtube-nocookie.com' ||
+            host.endsWith('.youtube-nocookie.com');
+        if (!isYouTube) return false;
+        if (host.endsWith('youtu.be') && parsed.pathname.replace(/\//g, '').length === 0) return false;
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 // URL Input Monitoring (Debounced)
 urlInput.addEventListener('input', () => {
     const url = urlInput.value.trim();
@@ -83,7 +109,7 @@ urlInput.addEventListener('input', () => {
     cachedVideoInfo = null;
     latestFetchId++;
 
-    if (!url || (!url.includes('youtube.com/watch') && !url.includes('youtu.be/'))) {
+    if (!url || !isValidYouTubeUrl(url)) {
         videoPreview?.classList.add('hidden');
         return;
     }
@@ -214,8 +240,8 @@ function resetProgressUI(): void {
 // Download Action
 downloadBtn.addEventListener('click', () => {
     const url = urlInput.value.trim();
-    if (!url) {
-        showNotification('Please enter a valid URL', 'error');
+    if (!isValidYouTubeUrl(url)) {
+        showNotification('Please enter a valid http(s) YouTube URL (youtube.com or youtu.be)', 'error');
         return;
     }
 
@@ -293,5 +319,29 @@ function showNotification(message: string, type: 'success' | 'error'): void {
     }, 4000);
 }
 
-// Initialize control states
+// Initialize control states & verify yt-dlp / ffmpeg availability on startup
 syncQualityDropdownState(false);
+
+async function verifyRuntimeDependencies(): Promise<void> {
+    if (!dependencyBanner) return;
+    try {
+        const deps = await window.api.system.checkDependencies();
+        const missing: string[] = [];
+        if (!deps.ytDlp) {
+            missing.push('yt-dlp is missing (install via "winget install yt-dlp" on Windows or "brew install yt-dlp" on macOS).');
+        }
+        if (!deps.ffmpeg) {
+            missing.push('ffmpeg is missing — required for MP3 conversion and HD merging (install via "winget install Gyan.FFmpeg" or "brew install ffmpeg").');
+        }
+        if (missing.length > 0) {
+            dependencyBanner.innerText = missing.join(' ');
+            dependencyBanner.classList.remove('hidden');
+        } else {
+            dependencyBanner.classList.add('hidden');
+        }
+    } catch {
+        // Ignore if check fails unexpectedly
+    }
+}
+
+void verifyRuntimeDependencies();

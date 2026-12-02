@@ -1,163 +1,64 @@
 import { BrowserWindow, app } from 'electron';
 import { spawn, ChildProcess } from 'child_process';
 import * as fs from 'fs';
-import * as path from 'path';
+import {
+    buildDownloadArgs,
+    mapYtDlpError,
+    parseProgressLine,
+    PhaseTrackerState,
+    StructuredError,
+    terminateProcessTree,
+    updatePhaseFromLine,
+    validateVideoUrl,
+} from './ytdlpUtils';
 
-export interface StructuredError {
-    type: StructuredErrorType;
-    message: string;
-}
+export {
+    buildDownloadArgs,
+    mapYtDlpError,
+    parseProgressLine,
+    terminateProcessTree,
+    updatePhaseFromLine,
+    validateVideoUrl,
+};
+export type { StructuredError };
 
-export interface ParsedProgress {
-    percentage: number;
-    speed: string;
-    eta: string;
-}
-
-export interface PhaseTrackerState {
-    downloadCount: number;
-    currentPhase: string;
-    lastPercentage: number;
-    destinations: string[];
-}
-
-const SUPPORTED_VIDEO_HEIGHTS = new Set(['2160', '1440', '1080', '720', '480']);
-
-/**
- * Builds deterministic `yt-dlp` CLI arguments from user download options.
- * MP3 mode takes precedence over video format chips, muxed streams avoid
- * redundant audio downloads, and all standard resolution presets (including 480p)
- * are mapped uniformly.
- */
-export function buildDownloadArgs(url: string, options: DownloadOptions, downloadPath: string): string[] {
-    const args = [
-        '--newline',
-        '--progress',
-        '--progress-template', '%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
-        '--output', path.join(downloadPath, '%(title)s.%(ext)s'),
-    ];
-
-    if (options.format === 'mp3') {
-        if (options.formatId && options.formatHasVideo === false) {
-            args.push('-f', options.formatId);
-        }
-        args.push('--extract-audio', '--audio-format', 'mp3');
-    } else if (options.formatId) {
-        // Avoid downloading redundant audio if the chosen format already contains audio
-        const formatSelector = options.formatHasAudio === true
-            ? options.formatId
-            : `${options.formatId}+bestaudio/best`;
-        args.push('-f', formatSelector, '--merge-output-format', 'mp4');
-    } else {
-        const formatSelector = SUPPORTED_VIDEO_HEIGHTS.has(options.quality)
-            ? `bestvideo[height<=${options.quality}]+bestaudio/best[height<=${options.quality}]/best`
-            : 'bestvideo+bestaudio/best';
-        args.push('-f', formatSelector, '--merge-output-format', 'mp4');
-    }
-
-    args.push(url);
-    return args;
-}
+const MAX_STDERR_BYTES = 16 * 1024;
 
 /**
- * Parses a single `--progress-template` line (`45.2%|1.2MiB/s|00:05`).
- * Returns `null` for non-progress log lines.
+ * Checks whether a CLI binary is reachable on PATH by running `<command> <arg>`.
  */
-export function parseProgressLine(line: string): ParsedProgress | null {
-    const parts = line.split('|');
-    if (parts.length !== 3) {
-        return null;
-    }
+function probeBinary(command: string, arg: string): Promise<{ available: boolean; version?: string }> {
+    return new Promise((resolve) => {
+        let stdout = '';
+        let settled = false;
 
-    const percentageStr = parts[0]?.replace('%', '').trim();
-    const percentage = parseFloat(percentageStr || '');
-    if (isNaN(percentage)) {
-        return null;
-    }
+        const finish = (available: boolean, version?: string) => {
+            if (!settled) {
+                settled = true;
+                resolve({ available, version });
+            }
+        };
 
-    return {
-        percentage: Math.max(0, Math.min(100, percentage)),
-        speed: parts[1]?.trim() || '---',
-        eta: parts[2]?.trim() || '---',
-    };
-}
-
-/**
- * Updates the current multi-phase download state based on a `yt-dlp` stdout line.
- * Distinguishes video download, audio download, merging, and audio conversion phases.
- */
-export function updatePhaseFromLine(
-    line: string,
-    format: DownloadFormat,
-    state: PhaseTrackerState,
-    parsedProgress?: ParsedProgress | null
-): { phaseChanged: boolean; phase: string } {
-    const previousPhase = state.currentPhase;
-
-    const destMatch = line.match(/^\[download\]\s+Destination:\s+(.+)$/);
-    if (destMatch) {
-        const destPath = destMatch[1].trim();
-        state.destinations.push(destPath);
-        state.downloadCount += 1;
-
-        if (format === 'mp3') {
-            state.currentPhase = 'Downloading audio...';
-        } else if (state.downloadCount === 1) {
-            state.currentPhase = 'Downloading video...';
-        } else {
-            state.currentPhase = 'Downloading audio...';
-        }
-        state.lastPercentage = 0;
-    } else if (/^\[Merger\]/i.test(line) || /^\[ffmpeg\]\s+Merging/i.test(line)) {
-        state.currentPhase = 'Merging video & audio...';
-    } else if (/^\[ExtractAudio\]/i.test(line) || /^\[ffmpeg\]\s+Destination:/i.test(line)) {
-        state.currentPhase = 'Converting to MP3...';
-    } else if (/^\[(Fixup|Metadata|EmbedThumbnail)/i.test(line)) {
-        state.currentPhase = 'Finalizing file...';
-    } else if (parsedProgress) {
-        // Fallback phase transition detection if progress resets after hitting ~100%
-        if (state.lastPercentage >= 98 && parsedProgress.percentage < 20 && format !== 'mp3') {
-            state.downloadCount += 1;
-            state.currentPhase = 'Downloading audio...';
-        }
-        state.lastPercentage = parsedProgress.percentage;
-    }
-
-    return {
-        phaseChanged: state.currentPhase !== previousPhase,
-        phase: state.currentPhase,
-    };
-}
-
-/**
- * Terminates a child process and its descendant process tree (e.g. `ffmpeg`)
- * cleanly across Windows and POSIX platforms.
- */
-export function terminateProcessTree(child: ChildProcess): void {
-    const pid = child.pid;
-    if (!pid) {
-        return;
-    }
-
-    if (process.platform === 'win32') {
         try {
-            spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+            const child = spawn(command, [arg], { windowsHide: true });
+            child.stdout?.on('data', (chunk) => {
+                if (stdout.length < 512) {
+                    stdout += chunk.toString();
+                }
+            });
+            child.on('error', () => finish(false));
+            child.on('close', (code) => {
+                if (code === 0) {
+                    const firstLine = stdout.trim().split(/\r?\n/)[0];
+                    finish(true, firstLine || undefined);
+                } else {
+                    finish(false);
+                }
+            });
         } catch {
-            child.kill();
+            finish(false);
         }
-        return;
-    }
-
-    try {
-        // Negative PID targets the entire process group created via `detached: true`
-        process.kill(-pid, 'SIGTERM');
-    } catch {
-        try {
-            child.kill('SIGTERM');
-        } catch {
-            // Process may have already exited
-        }
-    }
+    });
 }
 
 export class DownloadService {
@@ -166,13 +67,37 @@ export class DownloadService {
     private activeDestinations: string[] = [];
 
     /**
+     * Checks availability of required external binaries (`yt-dlp` and `ffmpeg`).
+     */
+    async checkDependencies(): Promise<DependencyStatus> {
+        const [ytDlpRes, ffmpegRes] = await Promise.all([
+            probeBinary('yt-dlp', '--version'),
+            probeBinary('ffmpeg', '-version'),
+        ]);
+
+        return {
+            ytDlp: ytDlpRes.available,
+            ffmpeg: ffmpegRes.available,
+            ytDlpVersion: ytDlpRes.version,
+            ffmpegVersion: ffmpegRes.version,
+        };
+    }
+
+    /**
      * Fetches video metadata and available formats via `yt-dlp -j --skip-download`.
-     * Handles missing `yt-dlp` binaries (`ENOENT`) and malformed/empty format lists safely.
+     * Validates URL scheme/domain, separates flags with `--`, and maps stderr errors.
      */
     async getVideoInfo(url: string): Promise<VideoInfo> {
+        const validation = validateVideoUrl(url);
+        if (!validation.valid || !validation.normalizedUrl) {
+            throw new Error(validation.error || 'Invalid URL.');
+        }
+
+        const safeUrl = validation.normalizedUrl;
+
         return new Promise((resolve, reject) => {
-            const args = ['-j', '--skip-download', url];
-            const child = spawn('yt-dlp', args);
+            const args = ['-j', '--skip-download', '--no-playlist', '--', safeUrl];
+            const child = spawn('yt-dlp', args, { windowsHide: true });
             let stdout = '';
             let stderr = '';
             let settled = false;
@@ -195,12 +120,14 @@ export class DownloadService {
                 stdout += data.toString();
             });
             child.stderr?.on('data', (data) => {
-                stderr += data.toString();
+                if (stderr.length < MAX_STDERR_BYTES) {
+                    stderr += data.toString();
+                }
             });
 
             child.on('error', (err: NodeJS.ErrnoException) => {
                 if (err.code === 'ENOENT') {
-                    settleReject(new Error('yt-dlp not found. Please install yt-dlp and ensure it is on your PATH.'));
+                    settleReject(new Error('yt-dlp not found. Install it via: winget install yt-dlp (Windows) or brew install yt-dlp (macOS).'));
                 } else {
                     settleReject(new Error(err.message || 'Failed to launch yt-dlp.'));
                 }
@@ -209,7 +136,8 @@ export class DownloadService {
             child.on('close', (code) => {
                 if (settled) return;
                 if (code !== 0) {
-                    settleReject(new Error(stderr.trim() || `yt-dlp exited with code ${code}`));
+                    const mapped = mapYtDlpError(stderr, code);
+                    settleReject(new Error(mapped.message));
                     return;
                 }
                 try {
@@ -257,17 +185,39 @@ export class DownloadService {
             return;
         }
 
-        if (!url) {
+        const validation = validateVideoUrl(url);
+        if (!validation.valid || !validation.normalizedUrl) {
             this.sendError(win, {
                 type: 'INVALID_URL',
-                message: 'No URL provided.',
+                message: validation.error || 'Invalid URL.',
+            });
+            return;
+        }
+
+        const safeUrl = validation.normalizedUrl;
+
+        // Verify required binaries before spawning download/conversion
+        const deps = await this.checkDependencies();
+        if (!deps.ytDlp) {
+            this.sendError(win, {
+                type: 'SYSTEM_ERROR',
+                message: 'yt-dlp is not installed. Run "winget install yt-dlp" (Windows) or "brew install yt-dlp" (macOS).',
+            });
+            return;
+        }
+
+        const needsFfmpeg = options.format === 'mp3' || options.formatHasAudio !== true;
+        if (needsFfmpeg && !deps.ffmpeg) {
+            this.sendError(win, {
+                type: 'SYSTEM_ERROR',
+                message: 'ffmpeg is required for MP3 conversion and merging HD streams. Install it via "winget install Gyan.FFmpeg" (Windows) or "brew install ffmpeg" (macOS).',
             });
             return;
         }
 
         this.isDownloading = true;
         const downloadPath = app.getPath('downloads');
-        const args = buildDownloadArgs(url, options, downloadPath);
+        const args = buildDownloadArgs(safeUrl, options, downloadPath);
 
         const phaseState: PhaseTrackerState = {
             downloadCount: 0,
@@ -283,10 +233,12 @@ export class DownloadService {
 
         const child = spawn('yt-dlp', args, {
             detached: process.platform !== 'win32',
+            windowsHide: true,
         });
         this.currentProcess = child;
 
         let stdoutBuffer = '';
+        let stderrBuffer = '';
 
         const processLine = (rawLine: string) => {
             const line = rawLine.trim();
@@ -318,9 +270,12 @@ export class DownloadService {
             }
         });
 
-        child.stderr?.on('data', (data) => {
-            const errorMsg = data.toString();
-            console.error(`yt-dlp stderr: ${errorMsg}`);
+        child.stderr?.on('data', (chunk: Buffer | string) => {
+            const text = chunk.toString();
+            if (stderrBuffer.length < MAX_STDERR_BYTES) {
+                stderrBuffer += text;
+            }
+            console.error(`yt-dlp stderr: ${text}`);
         });
 
         child.on('close', (code) => {
@@ -335,7 +290,6 @@ export class DownloadService {
             this.activeDestinations = [];
 
             if (!wereDownloading) {
-                // Download was cancelled by user; status was already emitted by cancelDownload()
                 return;
             }
 
@@ -345,10 +299,8 @@ export class DownloadService {
                     message: 'Download finished successfully.',
                 });
             } else {
-                this.sendError(win, {
-                    type: 'UNKNOWN',
-                    message: `Download failed or was interrupted. Code: ${code}`,
-                });
+                const structuredError = mapYtDlpError(stderrBuffer, code);
+                this.sendError(win, structuredError);
             }
         });
 
@@ -360,7 +312,7 @@ export class DownloadService {
             if (err.code === 'ENOENT') {
                 this.sendError(win, {
                     type: 'SYSTEM_ERROR',
-                    message: 'yt-dlp not found. Please install it using: winget install yt-dlp',
+                    message: 'yt-dlp not found. Install it via: winget install yt-dlp',
                 });
             } else {
                 this.sendError(win, {
@@ -400,7 +352,7 @@ export class DownloadService {
                         fs.unlinkSync(candidate);
                     }
                 } catch {
-                    // Best-effort cleanup; file lock may take a moment to release on Windows
+                    // Best-effort cleanup
                 }
             }
         }
